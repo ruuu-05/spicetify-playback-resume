@@ -33,7 +33,7 @@ function fixture({native = true, official = false, previous = {}} = {}) {
       pause: () => {},
       playUri: async (track, context) => {
         if (!native) throw Error("Native unavailable");
-        S.Player.data = state(context.uri, track);
+        S.Player.data = state(context?.uri || track, track);
         progress = 0;
       },
       addEventListener: () => {},
@@ -46,7 +46,7 @@ function fixture({native = true, official = false, previous = {}} = {}) {
     CosmosAsync: {put: async (url, body) => {
       apiCalls.push({url, body});
       if (!official) throw Error("API unavailable");
-      S.Player.data = state(body.context_uri, body.offset.uri);
+      S.Player.data = state(body.context_uri || body.uris[0], body.offset?.uri || body.uris[0]);
       progress = body.position_ms;
     }},
     ContextMenu: {Item: class {
@@ -68,7 +68,7 @@ function fixture({native = true, official = false, previous = {}} = {}) {
   vm.runInNewContext(source, context);
   return {
     player:S.Player, menu, notifications, apiCalls,
-    setPlayback: (uri, track, position) => { S.Player.data = state(uri, track); progress = position; tick(); },
+    setPlayback: (uri, track, position, metadata) => { S.Player.data = state(uri, track); S.Player.data.item.metadata = metadata; progress = position; tick(); },
     current: () => ({context: S.Player.data.context_uri, track:S.Player.data.item.uri, progress, shuffle}),
     records: () => JSON.parse(stored),
     route: () => route
@@ -141,4 +141,56 @@ test("escapes track metadata before displaying a bookmark", () => {
   const f = fixture({previous:{[album]:{playlist:album,track:track2,title:"<b>Track</b>",position:1}}});
   f.menu["Show Saved Position"].action([album]);
   assert.match(f.notifications.pop(),/^&lt;b&gt;Track&lt;\/b&gt;/);
+});
+
+const show = "spotify:show:demo";
+const episode = "spotify:episode:first";
+const next = "spotify:episode:second";
+
+test("show and episode menus restore independent positions without changing shuffle", async () => {
+  const f = fixture();
+  assert(f.menu["Resume Podcast"].enabled([show]));
+  assert(f.menu["Resume Episode"].enabled([episode]));
+  assert(!f.menu["Resume Podcast"].enabled([episode]));
+  assert(!f.menu["Resume Episode"].enabled([episode,next]));
+  assert(f.menu["Show Saved Position"].enabled([show]));
+  f.setPlayback(show,episode,longPosition);
+  f.setPlayback(show,next,50000);
+  f.setPlayback(album,track1,100);
+  await f.menu["Resume Podcast"].action([show]);
+  assert.deepEqual(f.current(),{context:show,track:next,progress:50000,shuffle:true});
+  await f.menu["Resume Episode"].action([episode]);
+  assert.equal(f.current().progress,longPosition);
+  assert.equal(f.current().track,episode);
+});
+
+test("standalone episode fallback uses the Spotify URI list", async () => {
+  const f = fixture({native:false,official:true});
+  f.setPlayback(undefined,episode,longPosition);
+  f.setPlayback(album,track1,100);
+  await f.menu["Resume Episode"].action([episode]);
+  assert.equal(f.apiCalls[0].body.uris[0],episode);
+  assert.equal(f.current().progress,longPosition);
+});
+
+test("manual show resume waits for the saved episode", async () => {
+  const f = fixture({native:false});
+  f.setPlayback(show,episode,longPosition);
+  f.setPlayback(album,track1,100);
+  await f.menu["Resume Podcast"].action([show]);
+  assert.equal(f.route(),"/show/demo");
+  f.setPlayback(show,next,0);
+  assert.equal(f.records()[show].track,episode);
+  f.setPlayback(show,episode,0);
+  await new Promise(setImmediate);
+  assert.equal(f.current().progress,longPosition);
+});
+
+test("episode metadata can identify a show inside a playlist", () => {
+  const f = fixture();
+  f.setPlayback(playlist,episode,500,{show_uri:show});
+  assert.equal(f.records()[show].position,500);
+  f.menu["Show Saved Position"].action([episode]);
+  assert.equal(f.records()[playlist].track,episode);
+  assert.equal(f.records()[episode].position,500);
 });
