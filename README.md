@@ -1,8 +1,14 @@
-# Playlist & Album Resume (Beta)
+# Playlist & Album Resume (1.2 Beta)
 
-A small Spicetify extension that remembers the last track and playback timestamp for each Spotify playlist or album independently.
+A small Spicetify extension that remembers the last track or episode and timestamp for each Spotify playlist, album and podcast.
 
 ![Illustration of playlist and album playback bookmarks](preview.png)
+
+## Podcasts
+
+Right-click a podcast show and choose **Resume Podcast** to return to the last episode and time saved for that show. Right-click an individual episode and choose **Resume Episode** to use its own timestamp. **Show Saved Position** works for both.
+
+Play an episode while the extension is running to create a bookmark. Show bookmarks require a Spotify show URI in the playback context or metadata. When that information is missing, use the individual episode menu. Episodes played in a playlist also update the playlist bookmark. Podcast playback leaves shuffle unchanged. If automatic playback fails, start the saved episode manually within three minutes.
 
 ## Features
 
@@ -53,7 +59,7 @@ If automatic resume is unsupported, the extension displays the saved track and t
 
 ## Data and privacy
 
-The extension persists the playback context URI, track URI, track title, artist, timestamp, and most recent update time in Spicetify's local storage under the key `playlist-resume:v1`.
+The extension persists the playback context URI, show URI when available, track or episode URI, track title, artist, timestamp, and most recent update time in Spicetify's local storage under the key `playlist-resume:v1`.
 
 It does not collect analytics, include credentials, upload bookmarks to a third-party server, or modify playlist contents. It uses the authenticated Spotify client's playback controls and may call Spotify's own playback endpoint as a fallback.
 
@@ -79,7 +85,7 @@ node --check playlist-resume.js
 node --test tests/resume.test.cjs
 ```
 
-These tests simulate the Spicetify API, independent playlist and album records, existing bookmarks, native resume, the official playback API fallback, unsupported playback, and a long recitation timestamp. They do **not** prove that the real Spotify player supports the same API behavior.
+These tests simulate the Spicetify API, independent playlist and album records, existing bookmarks, native resume, the official playback API fallback, unsupported playback, and podcast playback and long timestamps. They do **not** prove that the real Spotify player supports the same API behavior.
 
 Before publishing a stable version, validate the menus, saved positions, track restoration, long timestamp restoration, switching and app restarts on real clients. Test both Premium and Free where available. The preview is an illustration, not a screenshot.
 
