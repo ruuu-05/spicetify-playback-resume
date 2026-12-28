@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Playlist & Album Resume",
+    "description": "Beta • Keep a separate playback bookmark for each playlist or album and resume from the last track and timestamp.",
+    "preview": "preview.png",
+    "main": "playlist-resume.js",
+    "readme": "README.md",
+    "tags": ["playback", "playlist", "album", "bookmark", "beta"]
+  }
+]
