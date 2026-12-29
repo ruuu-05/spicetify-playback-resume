@@ -1,4 +1,4 @@
-# Playlist & Album Resume (1.2 Beta)
+# Playlist & Album Resume (1.3 Beta)
 
 Spicetify remembers where you stopped in each playlist, album, podcast or episode. Bookmarks stay on this device.
 
@@ -6,7 +6,7 @@ Spicetify remembers where you stopped in each playlist, album, podcast or episod
 
 ## Use
 
-Play for a few seconds, then switch to something else. Right-click the original item and choose **Resume Playlist**, **Resume Album**, **Resume Podcast** or **Resume Episode**. **Show Saved Position** displays the last track or episode and time. Normal Play can overwrite a bookmark.
+Play for a few seconds, then switch to something else. Right-click the original item and choose **Resume Playlist**, **Resume Album**, **Resume Podcast** or **Resume Episode**. **Show Saved Position** displays the last track or episode and time. Normal Play can overwrite a bookmark. Resume checks the saved time and retries if Spotify resets playback.
 
 If Spotify omits the show ID, use **Resume Episode**. If automatic resume fails, manually start the saved item within three minutes to retry seeking. Some playback controls require Premium.
 

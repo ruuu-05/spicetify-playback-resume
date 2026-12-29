@@ -1,5 +1,5 @@
 // Playlist & Album Resume for Spicetify — local progress per Spotify playlist, album or podcast.
-// Version 1.2 beta; preserves saved positions from version 1.0.
+// Version 1.3 beta; preserves saved positions from version 1.0.
 // No credentials, third-party server or playlist modification.
 (() => {
   "use strict";
@@ -21,6 +21,7 @@
   let initialized = false;
   let busy = false;
   let pending = null;
+  let failedSeek = null;
   let lastWrite = "";
   let records = {};
   let S;
@@ -67,7 +68,7 @@
     if (!Number.isFinite(position) || position < 0) return null;
     const duration = Number(S.Player.getDuration());
     if (Number.isFinite(duration) && duration > 0) {
-      position = Math.min(position, Math.max(0, duration - 1000));
+      position = Math.min(position, Math.max(0, duration - 1));
     }
     return {
       playlist: context, show,
@@ -93,15 +94,49 @@
       (SHOW.test(r.playlist) && s.playlist === s.track && !s.show));
   }
 
-  async function seekAndUnshuffle(record) {
-    if (!matches(snapshot(), record)) throw new Error("Saved track has not loaded in its original context.");
-    if (!EPISODE.test(record.track) && S.Player.getShuffle?.() && S.Player.setShuffle) await S.Player.setShuffle(false);
-    if (record.position > 0) {
-      // seekTo uses milliseconds; seek() treats values between 0 and 1 as fractions.
-      if (S.Platform.PlayerAPI?.seekTo) {
-        await S.Platform.PlayerAPI.seekTo(record.position);
-      } else await S.Player.seek(Math.max(2, record.position));
-    }
+  async function restorePosition(record) {
+    // A track URI can be visible before the new player is ready to seek.
+    const current = () => {
+      const state = snapshot();
+      return matches(state, record) ? state : null;
+    };
+    try {
+      if (!current()) return;
+      if (!EPISODE.test(record.track) && S.Player.getShuffle?.()) {
+        try { await S.Player.setShuffle?.(false); } catch { /* Seeking still works on some clients. */ }
+      }
+      const target = Math.round(record.position);
+      for (const delay of [150, 300, 600]) {
+        await sleep(delay);
+        if (!current()) return;
+        const start = Date.now();
+        try {
+          if (S.Platform.PlayerAPI?.seekTo && (delay !== 300 || !S.Player.seek)) {
+            await S.Platform.PlayerAPI.seekTo(target);
+          } else {
+            await S.Player.seek(target);
+          }
+        } catch { continue; }
+        // Confirm twice so a startup reset cannot masquerade as a successful seek.
+        let confirmed = true;
+        for (const interval of [250, 550]) {
+          await sleep(interval);
+          const state = current();
+          if (!state) return;
+          const delta = state.position - target;
+          if (delta < -350 || delta > Date.now() - start + 350) {
+            confirmed = false;
+            break;
+          }
+        }
+        if (confirmed) {
+          notify("Resumed " + label(record));
+          return;
+        }
+      }
+    } catch { /* Keep the original bookmark available for manual recovery. */ }
+    failedSeek = record;
+    notify("Could not verify the seek. Move to " + label(record) + " manually.", true, 12000);
   }
 
   function save() {
@@ -109,17 +144,17 @@
     try {
       const s = snapshot();
       if (!s) return;
+      if (failedSeek) {
+        if (matches(s, failedSeek) && s.position + 350 < failedSeek.position) return;
+        failedSeek = null;
+      }
       if (pending && Date.now() > pending.expires) pending = null;
       if (pending && (contexts(s).includes(pending.record.playlist) || matches(s, pending.record))) {
         if (matches(s, pending.record)) {
           const target = pending.record;
           pending = null;
           busy = true;
-          seekAndUnshuffle(target).then(() => {
-            notify("Resumed " + label(target));
-          }).catch(() => {
-            notify("Saved position: " + label(target) + ". Seek to that time manually.", true, 10000);
-          }).finally(() => { busy = false; });
+          restorePosition(target).finally(() => { busy = false; });
         }
         // Preserve the saved bookmark until the manually selected track arrives.
         return;
@@ -165,10 +200,10 @@
     try { current = snapshot(); } catch { current = null; }
     pending = null;
     if (current && !contexts(current).includes(uri)) save();
+    failedSeek = null;
     busy = true;
     try {
       if (matches(current, record)) {
-        await seekAndUnshuffle(record);
         await S.Player.play();
       } else {
         // First use the desktop client's native playback controls, preserving
@@ -195,9 +230,8 @@
           started = await waitForTrack(record);
         }
         if (!started) throw new Error("Playback did not start in the saved " + contextName(uri) + ".");
-        await seekAndUnshuffle(record);
       }
-      notify("Resumed " + label(record));
+      await restorePosition(record);
     } catch (error) {
       console.warn("[Playlist Resume] Automatic resume unavailable:", error);
       // Never play a lone track: navigate to its playlist so the user can
@@ -242,14 +276,14 @@
     new S.ContextMenu.Item("Resume Album", uris => resume(uris[0]), isAlbum).register();
     new S.ContextMenu.Item("Show Saved Position", uris => {
       const r = validRecord(uris[0]);
-      notify(r ? label(r) : "No saved position yet.", false, 12000);
+      notify((r ? label(r) : "No saved position yet.") + " · v1.3 beta", false, 12000);
     }, isSupported).register();
     S.Player.addEventListener("songchange", () => setTimeout(save, 300));
     S.Player.addEventListener("onplaypause", save);
-    setInterval(save, 1000);
+    setInterval(save, 250);
     window.addEventListener("beforeunload", save);
     save();
-    console.info("[Playlist Resume] 1.2 beta ready (playlists, albums and podcasts).");
+    console.info("[Playlist Resume] 1.3 beta ready (playlists, albums and podcasts).");
   }
 
   init();
