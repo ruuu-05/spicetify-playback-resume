@@ -1,5 +1,5 @@
 // Playlist & Album Resume for Spicetify — local progress per Spotify playlist, album or podcast.
-// Version 1.3 beta; preserves saved positions from version 1.0.
+// Version 1.4 beta; preserves saved positions from version 1.0.
 // No credentials, third-party server or playlist modification.
 (() => {
   "use strict";
@@ -94,7 +94,7 @@
       (SHOW.test(r.playlist) && s.playlist === s.track && !s.show));
   }
 
-  async function restorePosition(record) {
+  async function restorePosition(record, startedAt = null) {
     // A track URI can be visible before the new player is ready to seek.
     const current = () => {
       const state = snapshot();
@@ -108,13 +108,20 @@
       const target = Math.round(record.position);
       for (const delay of [150, 300, 600]) {
         await sleep(delay);
-        if (!current()) return;
-        const start = Date.now();
+        const loaded = current();
+        if (!loaded) return;
+        const deltaAtLoad = loaded.position - target;
+        const alreadyAtTarget = delay === 150 && startedAt !== null &&
+          deltaAtLoad >= -350 && deltaAtLoad <= Date.now() - startedAt + 350;
+        const start = alreadyAtTarget ? startedAt : Date.now();
         try {
-          if (S.Platform.PlayerAPI?.seekTo && (delay !== 300 || !S.Player.seek)) {
-            await S.Platform.PlayerAPI.seekTo(target);
-          } else {
-            await S.Player.seek(target);
+          // Avoid rewinding audio already playing from the requested position.
+          if (!alreadyAtTarget) {
+            if (S.Platform.PlayerAPI?.seekTo && (delay !== 300 || !S.Player.seek)) {
+              await S.Platform.PlayerAPI.seekTo(target);
+            } else {
+              await S.Player.seek(target);
+            }
           }
         } catch { continue; }
         // Confirm twice so a startup reset cannot masquerade as a successful seek.
@@ -201,6 +208,7 @@
     pending = null;
     if (current && !contexts(current).includes(uri)) save();
     failedSeek = null;
+    let startedAt = null;
     busy = true;
     try {
       if (matches(current, record)) {
@@ -211,8 +219,12 @@
         // client's internal context shape is supported in every version.
         let started = false;
         try {
-          if (EPISODE.test(uri)) await S.Player.playUri(record.track);
-          else await S.Player.playUri(record.track, { uri: record.playlist }, {});
+          // playUri takes a playback context, an origin, then playback options.
+          const options = { seekTo: Math.round(record.position) };
+          if (!EPISODE.test(uri)) options.skipTo = { uri: record.track };
+          if (!EPISODE.test(record.track)) options.shuffle = false;
+          startedAt = Date.now();
+          await S.Player.playUri(uri, {}, options);
           started = await waitForTrack(record, 4000);
         } catch (error) {
           console.debug("[Playlist Resume] Native playback unavailable:", error);
@@ -220,6 +232,7 @@
         if (!started) {
           // Official playback endpoint; Spotify may require Premium.
           if (!S.CosmosAsync?.put) throw new Error("Playback API unavailable.");
+          startedAt = Date.now();
           await S.CosmosAsync.put("https://api.spotify.com/v1/me/player/play", EPISODE.test(record.track) && !PLAYLIST.test(uri) ? {
             uris: [record.track], position_ms: record.position
           } : {
@@ -231,7 +244,7 @@
         }
         if (!started) throw new Error("Playback did not start in the saved " + contextName(uri) + ".");
       }
-      await restorePosition(record);
+      await restorePosition(record, startedAt);
     } catch (error) {
       console.warn("[Playlist Resume] Automatic resume unavailable:", error);
       // Never play a lone track: navigate to its playlist so the user can
@@ -276,14 +289,14 @@
     new S.ContextMenu.Item("Resume Album", uris => resume(uris[0]), isAlbum).register();
     new S.ContextMenu.Item("Show Saved Position", uris => {
       const r = validRecord(uris[0]);
-      notify((r ? label(r) : "No saved position yet.") + " · v1.3 beta", false, 12000);
+      notify((r ? label(r) : "No saved position yet.") + " · v1.4 beta", false, 12000);
     }, isSupported).register();
     S.Player.addEventListener("songchange", () => setTimeout(save, 300));
     S.Player.addEventListener("onplaypause", save);
     setInterval(save, 250);
     window.addEventListener("beforeunload", save);
     save();
-    console.info("[Playlist Resume] 1.3 beta ready (playlists, albums and podcasts).");
+    console.info("[Playlist Resume] 1.4 beta ready (playlists, albums and podcasts).");
   }
 
   init();
