@@ -67,7 +67,7 @@ function fixture({native = true, official = false, previous = {}} = {}) {
   };
   vm.runInNewContext(source, context);
   return {
-    player:S.Player, menu, notifications, apiCalls,
+    api:S.Platform.PlayerAPI, tick, player:S.Player, menu, notifications, apiCalls,
     setPlayback: (uri, track, position, metadata) => { S.Player.data = state(uri, track); S.Player.data.item.metadata = metadata; progress = position; tick(); },
     current: () => ({context: S.Player.data.context_uri, track:S.Player.data.item.uri, progress, shuffle}),
     records: () => JSON.parse(stored),
@@ -124,7 +124,7 @@ test("manual fallback navigates to the original album and seeks when selected", 
   await f.menu["Resume Album"].action([album]);
   assert.equal(f.route(),"/album/example");
   f.setPlayback(album,track2,0);
-  await new Promise(setImmediate);
+  await new Promise(resolve => setTimeout(resolve, 1100));
   assert.equal(f.current().progress,longPosition);
 });
 
@@ -140,6 +140,7 @@ test("resume still seeks when shuffle controls are unavailable", async () => {
 test("escapes track metadata before displaying a bookmark", () => {
   const f = fixture({previous:{[album]:{playlist:album,track:track2,title:"<b>Track</b>",position:1}}});
   f.menu["Show Saved Position"].action([album]);
+  assert.match(f.notifications.at(-1), /v1\.3 beta/);
   assert.match(f.notifications.pop(),/^&lt;b&gt;Track&lt;\/b&gt;/);
 });
 
@@ -182,7 +183,7 @@ test("manual show resume waits for the saved episode", async () => {
   f.setPlayback(show,next,0);
   assert.equal(f.records()[show].track,episode);
   f.setPlayback(show,episode,0);
-  await new Promise(setImmediate);
+  await new Promise(resolve => setTimeout(resolve, 1100));
   assert.equal(f.current().progress,longPosition);
 });
 
@@ -193,4 +194,50 @@ test("episode metadata can identify a show inside a playlist", () => {
   f.menu["Show Saved Position"].action([episode]);
   assert.equal(f.records()[playlist].track,episode);
   assert.equal(f.records()[episode].position,500);
+});
+
+test("retries a seek reset by startup and preserves the exact millisecond", async () => {
+  const f = fixture();
+  f.setPlayback(playlist,track1,73456);
+  f.setPlayback(album,track2,0);
+  const seek = f.api.seekTo;
+  let calls = 0;
+  f.api.seekTo = async ms => {
+    await seek(ms);
+    if (++calls === 1) setTimeout(() => f.setPlayback(playlist,track1,0),400);
+  };
+  await f.menu["Resume Playlist"].action([playlist]);
+  assert.equal(calls,2);
+  assert.equal(f.current().progress,73456);
+  assert.equal(f.records()[playlist].position,73456);
+  assert.match(f.notifications.at(-1),/^Resumed/);
+});
+
+test("rejected internal seek falls back to the public player", async () => {
+  const f = fixture();
+  f.setPlayback(album,track2,0);
+  f.player.seek = f.api.seekTo;
+  f.api.seekTo = async () => { throw Error("not ready"); };
+  await f.menu["Resume Playlist"].action([playlist]);
+  assert.equal(f.current().progress,90000);
+});
+
+test("ignored seek never reports success or overwrites the bookmark with zero", async () => {
+  const f = fixture();
+  f.setPlayback(album,track2,0);
+  f.api.seekTo = async () => {};
+  await f.menu["Resume Playlist"].action([playlist]);
+  f.tick();
+  assert.equal(f.records()[playlist].position,90000);
+  assert.match(f.notifications.at(-1),/Could not verify/);
+});
+
+test("switching tracks during startup cancels the delayed seek", async () => {
+  const f = fixture();
+  f.setPlayback(album,track2,0);
+  const action = f.menu["Resume Playlist"].action([playlist]);
+  setTimeout(() => f.setPlayback(album,track2,12345),50);
+  await action;
+  assert.equal(f.current().progress,12345);
+  assert.equal(f.notifications.length,0);
 });
