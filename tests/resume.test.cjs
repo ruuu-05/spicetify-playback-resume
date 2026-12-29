@@ -31,9 +31,9 @@ function fixture({native = true, official = false, previous = {}} = {}) {
       setShuffle: value => { shuffle = value; },
       play: () => {},
       pause: () => {},
-      playUri: async (track, context) => {
+      playUri: async (context, origin, options) => {
         if (!native) throw Error("Native unavailable");
-        S.Player.data = state(context?.uri || track, track);
+        S.Player.data = state(context, options.skipTo?.uri || context);
         progress = 0;
       },
       addEventListener: () => {},
@@ -140,7 +140,7 @@ test("resume still seeks when shuffle controls are unavailable", async () => {
 test("escapes track metadata before displaying a bookmark", () => {
   const f = fixture({previous:{[album]:{playlist:album,track:track2,title:"<b>Track</b>",position:1}}});
   f.menu["Show Saved Position"].action([album]);
-  assert.match(f.notifications.at(-1), /v1\.3 beta/);
+  assert.match(f.notifications.at(-1), /v1\.4 beta/);
   assert.match(f.notifications.pop(),/^&lt;b&gt;Track&lt;\/b&gt;/);
 });
 
@@ -240,4 +240,30 @@ test("switching tracks during startup cancels the delayed seek", async () => {
   await action;
   assert.equal(f.current().progress,12345);
   assert.equal(f.notifications.length,0);
+});
+
+test("native context playback starts at the bookmark even when later seeks fail", async () => {
+  const f = fixture();
+  const calls = [];
+  let seeks = 0;
+  f.api.seekTo = async () => { seeks++; throw Error("seek blocked"); };
+  f.player.playUri = async (context, origin, options) => {
+    calls.push([context, options.skipTo?.uri, options.seekTo, options.shuffle]);
+    f.setPlayback(context, options.skipTo?.uri || context, options.seekTo);
+  };
+  f.setPlayback(album,track2,63421);
+  f.setPlayback(show,episode,longPosition);
+  await f.menu["Resume Playlist"].action([playlist]);
+  await f.menu["Resume Album"].action([album]);
+  await f.menu["Resume Podcast"].action([show]);
+  await f.menu["Resume Playlist"].action([playlist]);
+  await f.menu["Resume Episode"].action([episode]);
+  assert.deepEqual(calls, [
+    [playlist,track1,90000,false], [album,track2,63421,false],
+    [show,episode,longPosition,undefined], [playlist,track1,90000,false],
+    [episode,undefined,longPosition,undefined]
+  ]);
+  assert.equal(seeks,0);
+  assert.equal(f.current().progress,longPosition);
+  assert.equal(f.notifications.filter(n => n.startsWith("Resumed")).length,5);
 });
